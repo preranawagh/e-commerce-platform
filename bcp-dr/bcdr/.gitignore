@@ -1,0 +1,5 @@
+# Generated incident reports are evidence artifacts, not source. Keep the folder
+# (reports/.gitkeep) but ignore the JSON the controller writes. Commit a sample
+# by force-adding it if one is needed for the final report.
+reports/*.json
+node_modules/

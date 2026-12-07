@@ -1,0 +1,21 @@
+{
+  "name": "@cloudresilience/bcdr",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CloudResilience BCDR controller: coordinate, validate and measure recovery",
+  "bin": {
+    "bcdr": "cli.js"
+  },
+  "scripts": {
+    "bcdr": "node cli.js",
+    "simulate:pod": "node cli.js simulate pod-failure --dry-run",
+    "test": "jest --runInBand --forceExit"
+  },
+  "dependencies": {
+    "commander": "^12.1.0",
+    "js-yaml": "^4.1.0"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0"
+  }
+}

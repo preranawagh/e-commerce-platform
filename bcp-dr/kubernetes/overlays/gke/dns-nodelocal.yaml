@@ -1,0 +1,31 @@
+# GKE runs NodeLocal DNSCache (a DaemonSet, label k8s-app=node-local-dns) in
+# addition to kube-dns. The base allow-dns-egress policy selects only kube-dns
+# pods, which is not sufficient on GKE. This policy adds:
+#   - node-local-dns pods in kube-system
+#   - kube-dns ClusterIP (10.30.0.10) for clusters where the service IP is used
+#   - 169.254.20.10 (the standard NodeLocal DNSCache link-local address)
+#
+# The kube-dns service IP (10.30.0.10) is cluster-specific. It is set to the
+# first IP in the service CIDR for the cloudresilience-dev GKE cluster; adjust
+# if you apply this overlay to a different cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-nodelocal
+  namespace: cloudresilience
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: node-local-dns
+        - ipBlock: { cidr: 10.30.0.10/32 }
+        - ipBlock: { cidr: 169.254.20.10/32 }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }

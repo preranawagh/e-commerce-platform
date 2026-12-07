@@ -1,0 +1,19 @@
+# Scenario 1 — pod failure. The recovery MECHANISM is Kubernetes self-healing:
+# the ReplicaSet recreates the deleted pod on its own. The controller does not
+# recreate the pod; it verifies the failure, lets Kubernetes act, waits for the
+# Deployment to be fully available again, then proves the app and a real
+# business transaction work before declaring RECOVERED (ground rule 6).
+
+failure: pod_failure
+mechanism: kubernetes_self_healing
+timeout_seconds: 300
+steps:
+  - verify_failure
+  - allow_kubernetes_recovery
+  - name: wait_for_pod_ready
+    params:
+      deployment: order-service
+    timeout_seconds: 180
+  - validate_application
+  - validate_business_transaction
+  - record_metrics

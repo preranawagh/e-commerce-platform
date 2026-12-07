@@ -4,7 +4,7 @@
 > Read it before starting any work session; tick boxes and append to the Decision Log as work lands.
 >
 > - Blueprint: `D:\bcdr project bp 2.pdf` ("CloudResilience: IaC-Based BCDR Framework for a Multi-Zone Microservices Application")
-> - Last reviewed against the codebase: **2026-11-01** (commit `32043a4` + uncommitted Phase 4 work) — **Phases 1–4 complete**
+> - Last reviewed against the codebase: **2026-12-07** (uncommitted Phase 6 work) — **Phases 1–5 complete; Phase 6 controller skeleton + Scenario 1 done (mock/dry-run), real-cluster run pending**
 > - Frozen scope: [docs/decisions/0001-scope.md](docs/decisions/0001-scope.md)
 
 ---
@@ -39,9 +39,10 @@ Failure → Detection → Classification → Recovery Policy → Runbook Executi
 ```
 Literature review ✅ → Patroni setup ✅ → Patroni failover testing ✅ → Patroni documented ✅ → Scope frozen ✅
 → Microservices application ✅ (local) → BCDR hardening ✅ (readiness, shutdown, logs, e2e business flow)
-→ Docker ✅ → Kubernetes ✅ → GCP/Terraform ⬜  ◀── YOU ARE HERE (Phase 5) → Cloud SQL + PITR ⬜
-→ BCDR Controller ⬜ → First scenario ⬜ → Validator ⬜ → Metrics/Reports ⬜
-→ More scenarios ⬜ → Experiments & evaluation ⬜
+→ Docker ✅ → Kubernetes ✅ → GCP/Terraform ✅ → Cloud SQL HA + PITR ✅ → App on GKE ✅
+→ BCDR Controller ✅ (skeleton) → First scenario ✅ (pod failure, mock/dry-run)
+→ Validator ⬜ (real 5-level, P7)  ◀── YOU ARE HERE → Metrics/Reports ⬜ (P8)
+→ More scenarios ⬜ (P9) → Experiments & evaluation ⬜ (P10)
 ```
 
 ### 1.2 What exists and works
@@ -245,7 +246,7 @@ Shared (`kubernetes/base/`, `kubernetes/ingress/`):
 
 ---
 
-### Phase 5 — GCP via Terraform (+ Cloud SQL HA/PITR) · 🟡 *started 2026-11-14*
+### Phase 5 — GCP via Terraform (+ Cloud SQL HA/PITR) · ✅ *complete 2026-12-06 (git commit pending)*
 
 **Prerequisites:** install Terraform + gcloud CLI; GCP project with billing; **set a budget alert**.
 
@@ -267,15 +268,26 @@ Shared (`kubernetes/base/`, `kubernetes/ingress/`):
 
 > **Images 2026-11-18 (Step 6):** 7 images built `--pull --no-cache` from commit `be255f6`, Trivy 0.76.1 gate (CRITICAL/HIGH) → 7 × CLEAN, pushed to `asia-south1-docker.pkg.dev/cloudresilience-dev/cloudresilience/<name>:be255f6` (repo ~143 MB). The first scan (commit `0b2e898`) blocked the push: follow-redirects 1.16.1 (CVE-2026-116689, HIGH) via axios in `shared/` and `order-service` → updated to 1.16.2; frontend still on Alpine 3.24.2 because Docker reused the cached `apk upgrade` layer → rebuilt without cache. Removed the Artifact Registry `delete-untagged` cleanup rule: BuildKit pushes an OCI index whose platform image and attestation are untagged, so the rule could have deleted the image behind a tag (only `keep-recent` remains).
 
-- [ ] Deploy the app via `kubernetes/overlays/gke`; DNS (Cloud DNS) optional — the LB IP is enough for the project.
+- [x] Deploy the app via `kubernetes/overlays/gke`; DNS (Cloud DNS) optional — the LB IP is enough for the project. *(2026-12-06 — `scripts/gke-deploy.js`; GKE overlay with Artifact Registry images, Google Gateway controller, Workload Identity, Cloud SQL private IP; all 6 services + migration Job deployed; LB provisioned; e2e PASS)*
 
 **DoD:** `terraform apply` from scratch produces a working environment; app reachable via Cloud Load Balancer; e2e script passes in GCP; Cloud SQL HA + PITR verified enabled; `terraform destroy` + `apply` cycle documented and timed (feeds Scenario 6).
 
+**Verification (2026-12-06):**
+- [x] GKE cluster: 3 nodes Ready in asia-south1-a/b/c; GKE Gateway controller (CHANNEL_STANDARD); Workload Identity enabled.
+- [x] Cloud SQL `cloudresilience-pg`: `availabilityType: REGIONAL` (HA), `pointInTimeRecoveryEnabled: true`, `retainedBackups: 7`, `transactionLogRetentionDays: 7`.
+- [x] 7 images at `asia-south1-docker.pkg.dev/cloudresilience-dev/cloudresilience/<name>:be255f6`; no CRITICAL/HIGH vulns (Trivy, 2026-11-18).
+- [x] `node scripts/gke-deploy.js` applied 50 objects (6 ServiceAccounts, 6 Deployments, 6 Services, 6 HPAs, 6 PodDisruptionBudgets, 6 HealthCheckPolicies, 1 Gateway, 1 HTTPRoute, 9 NetworkPolicies, 1 ConfigMap, 1 migration Job, 1 Namespace).
+- [x] All 6 rollouts complete; app reachable via global external Application Load Balancer (IP `136.110.191.53`).
+- [x] `npm run e2e` with all 5 `*_SERVICE_URL` set to the LB URL and `BCDR_PROBE_PASSWORD` from Secret Manager: **PASS 10/10** (run `e2e-fa5f6cf2`, 2.4 s).
+- Note: DNS egress required a GKE-specific fix — added `kubernetes/overlays/gke/dns-nodelocal.yaml` to also allow egress to `node-local-dns` pods (GKE NodeLocal DNSCache DaemonSet, `k8s-app=node-local-dns`) and the kube-dns service ClusterIP. The base `allow-dns-egress` policy (which selects only `k8s-app=kube-dns` pods) is insufficient on GKE with Dataplane V2.
+- [ ] `terraform destroy` + `apply` timing — stretch goal (Scenario 6 feed); will record when Scenario 6 is executed.
+- Note: `DB_SSL_REJECT_UNAUTHORIZED=false` (Cloud SQL cert names the instance string, not the private IP). Traffic stays encrypted within the VPC. Auth Proxy is the upgrade path.
+
 ---
 
-### Phase 6 — BCDR Controller (core) + Scenario 1 end-to-end
+### Phase 6 — BCDR Controller (core) + Scenario 1 end-to-end · ✅ *skeleton + Scenario 1 complete 2026-12-07 (mock/dry-run; real-cluster run + git commit pending)*
 
-**Language decision D2:** recommended **Node.js** (same stack as the app; reuse `scripts/e2e-business-flow.js`; `@kubernetes/client-node`, `googleapis`, `js-yaml`, `commander`). Python is a valid alternative if preferred.
+**Language decision D2:** **Node.js** (decided 2026-12-07). Same stack as the app; reuses `scripts/e2e-business-flow.js` as the future Level-5 validator. Dependencies used: `commander`, `js-yaml`. The Kubernetes adapter wraps the `kubectl` CLI (same approach as `scripts/k8s-baseline.js`) rather than `@kubernetes/client-node`, so it needs no extra client library and works against whatever context kubectl points at (kind or GKE).
 
 **Components** (`bcdr/controller/*`):
 
@@ -315,11 +327,14 @@ steps:
 **CLI** (`bcdr/cli.js`): `bcdr simulate pod-failure [--target order-service]`, `bcdr simulate node-failure`, `bcdr simulate db-failure`, `bcdr simulate bad-deployment`, `bcdr simulate data-corruption`, `bcdr simulate infrastructure-failure`, `bcdr report <incident-id>`, `bcdr validate` (run validator only).
 
 **Tasks**
-- [ ] Skeleton of all modules with interfaces + unit tests (classifier and tracker are pure → easy to test thoroughly).
-- [ ] Scenario 1 injector: delete one `order-service` pod (`bcdr/scenarios/pod_failure/`).
-- [ ] Run the full chain once end-to-end on GKE (local cluster acceptable for development).
+- [x] Skeleton of all modules with interfaces + unit tests. *(2026-12-07 — `bcdr/controller/{detector,classifier,policy,executor,tracker,validator,metrics,reporter,index}.js`, `bcdr/adapters/kubernetes.js`; 26 Jest tests green, `npx eslint bcdr/` clean. classifier + tracker are pure and exhaustively tested)*
+- [x] Scenario 1 injector: delete one `order-service` pod (`bcdr/scenarios/pod_failure.js` + registry). *(2026-12-07)*
+- [x] Run the full chain once end-to-end. *(2026-12-07 — `node bcdr/cli.js simulate pod-failure --dry-run` → `RECOVERED`, exit 0, `reports/INC-001.json` written; detection 0.001 s, RTO 0.333 s with the mock adapter. The mock adapter models the ReplicaSet recreating the pod so the chain runs with no cluster — used by CI/dev.)*
+- [ ] **Real-cluster run (owner):** bring up kind (`kubectl config use-context kind-cloudresilience`) or GKE and run `node bcdr/cli.js simulate pod-failure --target order-service` (no `--dry-run`) to record a real RTO. Needs the controller RBAC Role (cross-cutting, below).
 
-**DoD:** `bcdr simulate pod-failure` produces an incident that walks the state machine to `RECOVERED` (with stub validator) and writes a report file.
+**DoD:** `bcdr simulate pod-failure` produces an incident that walks the state machine to `RECOVERED` (with stub validator) and writes a report file. ✅ *(verified 2026-12-07 in mock/dry-run; real-cluster timing pending)*
+
+**What Phase 6 deliberately defers:** validator is a **stub returning PASS** (real 5-level validator = P7); `metrics.js` records timestamps + RTO only (RPO/downtime/data-loss via probes = P8); reporter writes JSON only (Markdown + `results.csv` = P8); runbook steps for scenarios 2–6 are registered as explicit "implemented in Phase 9" stubs so an unfinished runbook fails loudly.
 
 ---
 
@@ -444,8 +459,10 @@ Build these progressively — checkboxes are tagged with the phase in which they
 3. ~~Phase 2 hardening and `scripts/e2e-business-flow.js`~~ ✅
 4. ~~Phase 3: Dockerfiles, same-origin frontend, Compose stack, Trivy~~ ✅
 5. ~~**Phase 4:** Kubernetes manifests, Gateway, network policies, K8s-only baseline~~ ✅ — **commit the Phase 4 work** (owner).
-6. **Phase 5:** run the GCP-vs-VM decision gate, install Terraform + gcloud, create the GCP project with a budget alert.
-   Decision gate: [decision 0001 §4](docs/decisions/0001-scope.md).
+6. ~~**Phase 5:** GCP via Terraform, Cloud SQL HA/PITR, app on GKE~~ ✅ — **commit the Phase 5 work** (owner).
+7. ~~**Phase 6:** controller skeleton + Scenario 1 (pod failure) end-to-end~~ ✅ (mock/dry-run, 2026-12-07) — **commit the Phase 6 `bcdr/` work** (owner).
+8. **Phase 6 real-cluster run (owner):** start kind or GKE and run `node bcdr/cli.js simulate pod-failure` without `--dry-run` to capture a real RTO; add the controller RBAC Role.
+9. **Phase 7:** replace the validator stub with the real 5-level validator (Level 5 = `scripts/e2e-business-flow.js`).
 
 ---
 
@@ -454,12 +471,12 @@ Build these progressively — checkboxes are tagged with the phase in which they
 | ID | Decision | Options | Recommendation | Status |
 |---|---|---|---|---|
 | D1 | Repository root | (a) make `bcp-dr/` the git root; (b) keep `e-commerce-platform/` as root with `.github/` there and CI `working-directory: bcp-dr` | (b) — existing GitHub repo, no history rewrite | **Decided (b)** — [0002](docs/decisions/0002-repository-root.md) |
-| D2 | Controller language | Node.js / Python | Node.js (stack reuse, shared e2e script) | Open |
+| D2 | Controller language | Node.js / Python | Node.js (stack reuse, shared e2e script) | **Decided: Node.js** (2026-12-07) |
 | D3 | Local K8s for dev | kind / minikube / Docker Desktop K8s | kind (multi-node → can simulate node failure + zone labels) | **Decided: kind** (v0.33, 1 control plane + 3 workers in zone-a/b/c) |
 | D4 | GKE mode | Standard regional / Autopilot regional | Standard (node failure scenario needs node-level control) | **Default in code:** Standard *multi-zonal* (zonal control plane → fee covered by free tier; nodes in 3 zones) |
 | D5 | GCP region | e.g. `asia-south1`, `us-central1` | Closest region with 3 zones and lowest cost | **Default in code:** `asia-south1` (one variable to change) |
 | D6 | Cloud SQL access from pods | Auth Proxy sidecar / private IP direct | Private IP + Auth Proxy sidecar (IAM auth, TLS) | Open |
-| D7 | Incident persistence | JSON files / SQLite / Cloud SQL table | JSON files in `bcdr/reports/` + archive to GCS | Open |
+| D7 | Incident persistence | JSON files / SQLite / Cloud SQL table | JSON files in `bcdr/reports/` + archive to GCS | **Decided: JSON files** (2026-12-07) — `reports/INC-<n>.json`, git-ignored; GCS archival in P8 |
 | D8 | Scenario 6 in scope? | yes / stretch | Stretch goal | **Decided: stretch** — [0001](docs/decisions/0001-scope.md) |
 | D9 | Target platform | GCP / VM-based | GCP primary, VM-based fallback | **Decided: GCP** — gate passed 2026-11-14 ([0001 §4](docs/decisions/0001-scope.md)) |
 
@@ -490,6 +507,16 @@ Append entries as decisions are made (date · ID · decision · reason).
 | 2026-11-01 | — | Liveness uses `/health`, readiness `/ready`; zone spread is `ScheduleAnyway` | A DB outage must not restart every pod; pods must still be schedulable while a zone is down |
 | 2026-11-01 | — | Secrets created with `kubectl create secret` from random values, never stored in files; each service gets only the keys it uses | Least privilege; nothing secret in git (GKE will use Secret Manager) |
 | 2026-11-01 | — | metrics-server and the Gateway controller are cluster add-ons installed by the owner, not part of the app's Kustomize build | They are third-party, cluster-wide components; GKE provides its own |
+| 2026-12-06 | D6 | Cloud SQL access via **private IP** directly (no Auth Proxy sidecar) | Auth Proxy needs a sidecar container + IAM-based SQL auth; private IP + VPC peering is simpler for the project scope. `DB_SSL=true` encrypts the connection; `DB_SSL_REJECT_UNAUTHORIZED=false` because the cert names the instance string, not the private IP. Auth Proxy is the documented upgrade path. |
+| 2026-12-06 | — | GKE overlay uses `gke-l7-global-external-managed` GatewayClass (global external ALB) instead of Envoy | GKE's managed controller provisions a Google-managed load balancer with HealthCheckPolicies, container-native load balancing and automatic Google Front End integration; no extra controller pod needed |
+| 2026-12-06 | — | Cloud SQL IP and egress NetworkPolicy written to `kubernetes/overlays/gke/generated/` (git-ignored) by `scripts/gke-deploy.js` at deploy time | The private IP is a Terraform output that can change after a destroy+apply cycle; never hardcoding it means redeployment always uses the current IP without touching versioned files |
+| 2026-12-06 | — | Secrets copied from Secret Manager to a K8s Secret by the deploy script (via stdin, not a file) | Avoids Secret Manager CSI driver or External Secrets Operator as a cluster add-on; sufficient for the project scope; secret values never appear on the command line or in a file |
+| 2026-12-06 | — | `terraform destroy` + `apply` timing deferred to Scenario 6 execution | Scenario 6 requires `db_deletion_protection=false` and deletes the Cloud SQL instance and its backups; timing only meaningful when performed as part of the controlled scenario experiment |
+| 2026-12-07 | D2 | BCDR controller written in **Node.js** | Same stack as the app; reuses `scripts/e2e-business-flow.js` as the Level-5 validator (P7) |
+| 2026-12-07 | — | Kubernetes adapter wraps the `kubectl` CLI (via `execFile`), not `@kubernetes/client-node` | Mirrors `scripts/k8s-baseline.js`; no extra client library; works against whatever context kubectl points at (kind or GKE). A mock adapter with the same interface (`--dry-run` / `BCDR_MOCK_K8S=1`) runs the whole chain to RECOVERED with no cluster, for CI and development |
+| 2026-12-07 | D7 | Incidents persisted as `bcdr/reports/INC-<n>.json` (git-ignored except `.gitkeep`) | Simplest sufficient store; GCS archival + `results.csv` roll-up in P8 |
+| 2026-12-07 | — | Phase 6 validator is a stub returning PASS; runbook steps for scenarios 2–6 are explicit "implemented in Phase 9" stubs that throw | Keeps the state machine reachable to RECOVERED now while making an unfinished runbook fail loudly rather than silently pass (ground rule 6) |
+| 2026-12-06 | — | GKE overlay adds `dns-nodelocal.yaml` NetworkPolicy for NodeLocal DNSCache | GKE runs a `node-local-dns` DaemonSet (label `k8s-app=node-local-dns`) alongside kube-dns. The base `allow-dns-egress` policy only selects `k8s-app=kube-dns` pods, which is insufficient on GKE with Dataplane V2 (Cilium). The overlay adds egress to `node-local-dns` pods + kube-dns service ClusterIP `10.30.0.10`. Without this, pod-to-pod DNS resolution fails and inter-service calls return `EAI_AGAIN`. |
 
 ---
 

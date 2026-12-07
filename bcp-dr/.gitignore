@@ -21,3 +21,6 @@ npm-debug.log*
 terraform.tfvars
 backend.hcl
 crash.log
+
+# Written by scripts/gke-deploy.js from the Terraform outputs
+kubernetes/overlays/gke/generated/

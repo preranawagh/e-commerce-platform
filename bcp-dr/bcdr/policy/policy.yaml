@@ -1,0 +1,31 @@
+# Failure class → runbook mapping (blueprint §13).
+# The classifier produces one of these classes; the policy layer looks the class
+# up here to decide which runbook the executor runs. Keeping this as data (not
+# code) is the "policy table" the blueprint asks for.
+#
+# Only POD_FAILURE is implemented end-to-end in Phase 6. The others name the
+# runbook they WILL use; those runbooks arrive in Phase 9.
+
+version: 1
+policies:
+  POD_FAILURE:
+    mechanism: kubernetes_self_healing
+    runbook: pod_failure.yaml
+  NODE_FAILURE:
+    mechanism: kubernetes_rescheduling
+    runbook: node_failure.yaml
+  BAD_DEPLOYMENT:
+    mechanism: kubernetes_rollback
+    runbook: bad_deployment.yaml
+  DB_AVAILABILITY_FAILURE:
+    mechanism: cloudsql_ha_failover
+    runbook: db_failure.yaml
+  DATA_CORRUPTION:
+    mechanism: cloudsql_pitr_restore
+    runbook: data_restore.yaml
+  INFRASTRUCTURE_FAILURE:
+    mechanism: terraform_reconstruction
+    runbook: infrastructure_failure.yaml
+  FULL_DISASTER:
+    mechanism: terraform_reconstruction
+    runbook: infrastructure_failure.yaml

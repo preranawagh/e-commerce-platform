@@ -1,0 +1,118 @@
+# GKE overlay: the same app as overlays/local, but with
+# - images from Artifact Registry instead of `kind load`
+# - Cloud SQL (HA + PITR, private IP) instead of the in-cluster postgres
+# - Google's managed Gateway controller (a global external Application Load
+#   Balancer) instead of Envoy Gateway
+#
+# Deploy with `node scripts/gke-deploy.js`, which first writes generated/ (the
+# Cloud SQL address from Terraform) and the app-secrets Secret (from Secret
+# Manager), then applies this overlay.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - load-balancer.yaml
+  - dns-nodelocal.yaml
+  - generated/cloudsql-egress.yaml
+
+images:
+  - name: cloudresilience/user-service
+    newName: asia-south1-docker.pkg.dev/cloudresilience-dev/cloudresilience/user-service
+    newTag: be255f6
+  - name: cloudresilience/product-service
+    newName: asia-south1-docker.pkg.dev/cloudresilience-dev/cloudresilience/product-service
+    newTag: be255f6
+  - name: cloudresilience/inventory-service
+    newName: asia-south1-docker.pkg.dev/cloudresilience-dev/cloudresilience/inventory-service
+    newTag: be255f6
+  - name: cloudresilience/order-service
+    newName: asia-south1-docker.pkg.dev/cloudresilience-dev/cloudresilience/order-service
+    newTag: be255f6
+  - name: cloudresilience/notification-service
+    newName: asia-south1-docker.pkg.dev/cloudresilience-dev/cloudresilience/notification-service
+    newTag: be255f6
+  - name: cloudresilience/frontend
+    newName: asia-south1-docker.pkg.dev/cloudresilience-dev/cloudresilience/frontend
+    newTag: be255f6
+  - name: cloudresilience/migrate
+    newName: asia-south1-docker.pkg.dev/cloudresilience-dev/cloudresilience/migrate
+    newTag: be255f6
+
+# Point the app at Cloud SQL. DB_HOST comes from generated/cloudsql.env.
+# Cloud SQL only accepts encrypted connections (ssl_mode ENCRYPTED_ONLY). Its
+# certificate names the instance, not the private IP, so the client encrypts
+# without checking the certificate; the traffic never leaves the VPC.
+configMapGenerator:
+  - name: app-config
+    namespace: cloudresilience
+    behavior: merge
+    envs:
+      - generated/cloudsql.env
+    literals:
+      - DB_SSL=true
+      - DB_SSL_REJECT_UNAUTHORIZED=false
+generatorOptions:
+  disableNameSuffixHash: true
+
+patches:
+  # Google's controller instead of Envoy Gateway.
+  - target:
+      kind: Gateway
+      name: web
+    patch: |-
+      - op: replace
+        path: /spec/gatewayClassName
+        value: gke-l7-global-external-managed
+  - target:
+      kind: GatewayClass
+      name: envoy
+    patch: |-
+      $patch: delete
+      apiVersion: gateway.networking.k8s.io/v1
+      kind: GatewayClass
+      metadata:
+        name: envoy
+  # Link each service's Kubernetes identity to its Google identity (Workload
+  # Identity, created by terraform/modules/iam).
+  - target:
+      kind: ServiceAccount
+      name: (user|product|inventory|order|notification)-service
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value: {}
+  - target:
+      kind: ServiceAccount
+      name: user-service
+    patch: |-
+      - op: add
+        path: /metadata/annotations/iam.gke.io~1gcp-service-account
+        value: cr-user-service@cloudresilience-dev.iam.gserviceaccount.com
+  - target:
+      kind: ServiceAccount
+      name: product-service
+    patch: |-
+      - op: add
+        path: /metadata/annotations/iam.gke.io~1gcp-service-account
+        value: cr-product-service@cloudresilience-dev.iam.gserviceaccount.com
+  - target:
+      kind: ServiceAccount
+      name: inventory-service
+    patch: |-
+      - op: add
+        path: /metadata/annotations/iam.gke.io~1gcp-service-account
+        value: cr-inventory-service@cloudresilience-dev.iam.gserviceaccount.com
+  - target:
+      kind: ServiceAccount
+      name: order-service
+    patch: |-
+      - op: add
+        path: /metadata/annotations/iam.gke.io~1gcp-service-account
+        value: cr-order-service@cloudresilience-dev.iam.gserviceaccount.com
+  - target:
+      kind: ServiceAccount
+      name: notification-service
+    patch: |-
+      - op: add
+        path: /metadata/annotations/iam.gke.io~1gcp-service-account
+        value: cr-notification-service@cloudresilience-dev.iam.gserviceaccount.com

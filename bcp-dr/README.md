@@ -12,7 +12,8 @@ This folder contains the protected application (five Node/Express services and a
 | 2. Application (local) + BCDR hardening (readiness, graceful shutdown, structured logs, e2e business flow) | ✅ Complete |
 | 3. Containers (Dockerfiles, Compose stack, image scanning) | ✅ Complete — see [Run with Docker](#run-with-docker) |
 | 4. Kubernetes (local kind cluster, Gateway API, network policies, self-healing baseline) | ✅ Complete — see [Run on Kubernetes](#run-on-kubernetes-kind) |
-| 5–10. GCP/Terraform, BCDR controller, validation, metrics, scenarios, evaluation | ⬜ Planned |
+| 5. GCP via Terraform (GKE + Cloud SQL HA/PITR + Artifact Registry + Secret Manager + IAM) | ✅ Complete — see [Run on GKE](#run-on-gke) |
+| 6–10. BCDR controller, validation, metrics, scenarios, evaluation | ⬜ Planned |
 
 | Document | Purpose |
 |---|---|
@@ -345,6 +346,81 @@ node scripts/k8s-baseline.js node-stop
 
 Results are appended to [docs/evidence/phase4-baseline/results.jsonl](docs/evidence/phase4-baseline/).
 
+## Run on GKE
+
+The app runs on a **Standard GKE cluster** (`cloudresilience`, asia-south1) backed by a **regional Cloud SQL** instance (PostgreSQL 16, HA across 3 zones, PITR enabled). Images come from Artifact Registry. All secrets are stored in Secret Manager and copied into the cluster at deploy time.
+
+**Prerequisites:** `gcloud` authenticated, `kubectl`, `terraform`, `node` ≥ 18.
+
+**1. Resume the GCP environment** (if paused):
+
+Edit `terraform/environments/dev/terraform.tfvars` and set:
+```
+nodes_per_zone = 1
+db_running     = true
+```
+Then apply:
+```bash
+terraform -chdir=terraform/environments/dev apply
+```
+
+**2. Deploy the app:**
+
+```bash
+node scripts/gke-deploy.js
+```
+
+This script reads the Cloud SQL IP and cluster name from Terraform outputs, writes
+`kubernetes/overlays/gke/generated/` (git-ignored), copies secrets from Secret Manager,
+applies the GKE overlay, waits for the migration Job and all rollouts, then polls the
+Cloud Load Balancer until the site answers. It prints the LB URL when done.
+
+**3. Run the e2e business flow through the LB:**
+
+```bash
+# LB_URL is printed by gke-deploy.js, e.g. http://34.x.y.z
+export LB_URL=http://<LB_IP>
+export USER_SERVICE_URL=$LB_URL
+export PRODUCT_SERVICE_URL=$LB_URL
+export INVENTORY_SERVICE_URL=$LB_URL
+export ORDER_SERVICE_URL=$LB_URL
+export NOTIFICATION_SERVICE_URL=$LB_URL
+export BCDR_PROBE_PASSWORD=$(gcloud secrets versions access latest \
+  --secret=cloudresilience-bcdr-probe-password --project=cloudresilience-dev)
+npm run e2e
+```
+
+**4. Pause the environment** to stop incurring costs when not in use:
+
+Edit `terraform/environments/dev/terraform.tfvars`:
+```
+nodes_per_zone = 0
+db_running     = false
+```
+Then apply:
+```bash
+terraform -chdir=terraform/environments/dev apply
+```
+
+| Resource | Details |
+|---|---|
+| GKE cluster | `cloudresilience`, Standard, asia-south1, 3 zones (a/b/c), `e2-medium` nodes |
+| Cloud SQL | `cloudresilience-pg`, PostgreSQL 16, REGIONAL HA (primary c, standby b), PITR 7 days, private IP |
+| Images | `asia-south1-docker.pkg.dev/cloudresilience-dev/cloudresilience/<name>` |
+| Gateway | Google-managed global external Application Load Balancer (`gke-l7-global-external-managed`) |
+| Secrets | Secret Manager: `cloudresilience-{db-password,jwt-secret,internal-service-token,bcdr-probe-password}` |
+
+**GKE overlay layout:**
+
+| Folder | Contents |
+|---|---|
+| `kubernetes/overlays/gke/` | Kustomization: Artifact Registry images, Cloud SQL config, Google Gateway class, Workload Identity annotations |
+| `kubernetes/overlays/gke/load-balancer.yaml` | HealthCheckPolicy per service, NetworkPolicy for Google LB health-check ranges |
+| `kubernetes/overlays/gke/generated/` | `cloudsql.env` (DB_HOST) + `cloudsql-egress.yaml` — written by `gke-deploy.js`, git-ignored |
+| `scripts/gke-deploy.js` | Full deploy automation: reads Terraform outputs → generates files → applies overlay → waits for LB |
+
+**Known limitation:** Cloud SQL TLS uses `DB_SSL_REJECT_UNAUTHORIZED=false` because the instance certificate names the connection string, not the private IP. The connection is still encrypted; the Cloud SQL Auth Proxy is the upgrade path for certificate validation.
+
 ## Not built yet
 
-Terraform/GCP infrastructure, CI/CD and the BCDR controller are later phases. See [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md). Redis, Kafka, API gateways and multi-region DR are out of scope ([decision 0001](docs/decisions/0001-scope.md)).
+CI/CD and the BCDR controller are later phases. See [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md). Redis, Kafka, API gateways and multi-region DR are out of scope ([decision 0001](docs/decisions/0001-scope.md)).

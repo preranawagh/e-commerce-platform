@@ -1,0 +1,109 @@
+# Google's load balancer sends traffic and health checks straight to the pods
+# (container-native load balancing), from Google's front-end ranges.
+
+# Health check per Service. Without one, Google checks "/" on the serving port,
+# which the APIs answer with 404. The liveness paths are used: readiness already
+# decides which pods are in the Service.
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: frontend
+  namespace: cloudresilience
+spec:
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        requestPath: /healthz
+  targetRef: { group: "", kind: Service, name: frontend }
+---
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: user-service
+  namespace: cloudresilience
+spec:
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        requestPath: /health
+  targetRef: { group: "", kind: Service, name: user-service }
+---
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: product-service
+  namespace: cloudresilience
+spec:
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        requestPath: /health
+  targetRef: { group: "", kind: Service, name: product-service }
+---
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: inventory-service
+  namespace: cloudresilience
+spec:
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        requestPath: /health
+  targetRef: { group: "", kind: Service, name: inventory-service }
+---
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: order-service
+  namespace: cloudresilience
+spec:
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        requestPath: /health
+  targetRef: { group: "", kind: Service, name: order-service }
+---
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: notification-service
+  namespace: cloudresilience
+spec:
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        requestPath: /health
+  targetRef: { group: "", kind: Service, name: notification-service }
+---
+# On kind the Envoy pods are the front door; on GKE it is Google's load
+# balancer, whose proxies and health checkers use these two ranges.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: google-load-balancer-ingress
+  namespace: cloudresilience
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [frontend, user-service, product-service, inventory-service, order-service, notification-service]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock: { cidr: 130.211.0.0/22 }
+        - ipBlock: { cidr: 35.191.0.0/16 }
+      ports:
+        - { protocol: TCP, port: 8080 }
+        - { protocol: TCP, port: 3001 }
+        - { protocol: TCP, port: 3002 }
+        - { protocol: TCP, port: 3003 }
+        - { protocol: TCP, port: 3004 }
+        - { protocol: TCP, port: 3005 }

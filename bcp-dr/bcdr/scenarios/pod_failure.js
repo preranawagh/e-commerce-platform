@@ -10,6 +10,7 @@ module.exports = {
   name: SCENARIO,
   failure: 'pod_failure',
   defaultTarget: 'order-service',
+  signals: { pod_not_ready: true },
 
   // { adapter, target, logger } -> { failureAt, detail }
   async inject({ adapter, target = 'order-service', logger } = {}) {

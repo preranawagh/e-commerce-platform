@@ -78,6 +78,39 @@ function createRealAdapter({ logger } = {}) {
     return { rolledBack: name };
   }
 
+  async function listNodes() {
+    const out = await kubectl(['get', 'nodes', '-o', 'json']);
+    return JSON.parse(out).items.map((n) => ({
+      name: n.metadata.name,
+      ready: (n.status.conditions || []).some((c) => c.type === 'Ready' && c.status === 'True')
+    }));
+  }
+
+  // Scenario 2: fail a node by cordoning it and evicting the namespace's pods on
+  // it, so Kubernetes reschedules them onto the surviving nodes.
+  async function failNode(node) {
+    await kubectl(['cordon', node]);
+    let names = [];
+    try {
+      const out = await kubectl(['get', 'pods', '--field-selector', `spec.nodeName=${node}`,
+        '-o', 'jsonpath={.items[*].metadata.name}']);
+      names = out ? out.split(/\s+/).filter(Boolean) : [];
+    } catch { names = []; }
+    for (const n of names) {
+      await kubectl(['delete', 'pod', n, '--wait=false']).catch(() => {});
+    }
+    log.info({ node, evicted: names.length }, 'failed node (simulated): cordoned + evicted pods');
+    return { node, evicted: names };
+  }
+
+  // Scenario 3: roll out a broken revision (an unpullable image) so the new pods
+  // never become ready. rolloutUndo (above) is the recovery.
+  async function applyBadRevision(name) {
+    await kubectl(['set', 'image', `deployment/${name}`, '*=registry.invalid/bcdr-bad:nonexistent']);
+    log.info({ deployment: name }, 'applied bad revision (simulated fault)');
+    return { deployment: name, revision: null, healthy: false };
+  }
+
   return {
     mode: 'real',
     namespace: NS,
@@ -85,7 +118,10 @@ function createRealAdapter({ logger } = {}) {
     getDeployment,
     deletePod,
     waitForDeploymentReady,
-    rolloutUndo
+    rolloutUndo,
+    listNodes,
+    failNode,
+    applyBadRevision
   };
 }
 
@@ -97,6 +133,7 @@ function createRealAdapter({ logger } = {}) {
 function createMockAdapter({ app = 'order-service', replicas = 2, recoverMs = 300 } = {}) {
   let available = replicas;
   let counter = replicas;
+  let revision = 1;
   const pods = Array.from({ length: replicas }, (_, i) => ({
     name: `${app}-mock-${i + 1}`,
     node: `zone-${'abc'[i % 3]}`,
@@ -119,14 +156,36 @@ function createMockAdapter({ app = 'order-service', replicas = 2, recoverMs = 30
   }
   async function waitForDeploymentReady(name) {
     await sleep(recoverMs);
-    counter += 1;
-    pods.push({ name: `${app}-mock-${counter}`, node: 'zone-a', phase: 'Running', ready: true, deleting: false });
-    available = replicas;
+    // Model the ReplicaSet/scheduler bringing the Deployment back to full strength
+    // (recreated pod, rescheduled pod, or rolled-back revision now ready).
+    while (available < replicas) {
+      counter += 1;
+      pods.push({ name: `${app}-mock-${counter}`, node: 'zone-a', phase: 'Running', ready: true, deleting: false });
+      available += 1;
+    }
     return { ready: true, deployment: await getDeployment(name) };
   }
   async function rolloutUndo(name) {
-    available = replicas;
-    return { rolledBack: name };
+    if (revision > 1) revision -= 1;
+    available = replicas; // previous good revision is back and ready
+    return { rolledBack: name, revision };
+  }
+  async function listNodes() {
+    const names = [...new Set(pods.filter((p) => !p.deleting).map((p) => p.node))];
+    return names.map((n) => ({ name: n, ready: true }));
+  }
+  // Scenario 2: a node goes down — its pods are evicted and availability drops.
+  async function failNode(node) {
+    const victims = pods.filter((p) => p.node === node && !p.deleting);
+    victims.forEach((p) => { p.deleting = true; });
+    available = Math.max(0, available - victims.length);
+    return { node, evicted: victims.map((p) => p.name) };
+  }
+  // Scenario 3: a bad revision — new pods never become ready, so availability drops.
+  async function applyBadRevision(name) {
+    revision += 1;
+    available = 0;
+    return { deployment: name, revision, healthy: false };
   }
 
   return {
@@ -136,7 +195,10 @@ function createMockAdapter({ app = 'order-service', replicas = 2, recoverMs = 30
     getDeployment,
     deletePod,
     waitForDeploymentReady,
-    rolloutUndo
+    rolloutUndo,
+    listNodes,
+    failNode,
+    applyBadRevision
   };
 }
 

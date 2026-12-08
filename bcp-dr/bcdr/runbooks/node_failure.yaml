@@ -1,0 +1,18 @@
+# Scenario 2 — node failure. The recovery MECHANISM is Kubernetes rescheduling:
+# when a node goes NotReady, the scheduler recreates its pods on the surviving
+# nodes on its own. The controller verifies the failure, lets Kubernetes
+# reschedule, waits for the Deployment to be fully available again, then proves the
+# app and a real business transaction work before declaring RECOVERED. The
+# controller never reschedules pods itself — it observes the platform doing it.
+
+failure: node_failure
+mechanism: kubernetes_rescheduling
+timeout_seconds: 300
+steps:
+  - verify_failure
+  - allow_kubernetes_recovery
+  - name: wait_for_pod_ready
+    timeout_seconds: 240
+  - validate_application
+  - validate_business_transaction
+  - record_metrics

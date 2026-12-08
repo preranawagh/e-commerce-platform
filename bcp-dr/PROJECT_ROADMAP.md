@@ -4,7 +4,7 @@
 > Read it before starting any work session; tick boxes and append to the Decision Log as work lands.
 >
 > - Blueprint: `D:\bcdr project bp 2.pdf` ("CloudResilience: IaC-Based BCDR Framework for a Multi-Zone Microservices Application")
-> - Last reviewed against the codebase: **2026-12-07** (uncommitted Phase 6 work) — **Phases 1–5 complete; Phase 6 controller skeleton + Scenario 1 done (mock/dry-run), real-cluster run pending**
+> - Last reviewed against the codebase: **2026-12-08** (uncommitted Phase 6/7/9 work) — **Phases 1–7 complete; real 5-level validator done; Scenarios 1–3 done (mock/dry-run), real-cluster runs pending**
 > - Frozen scope: [docs/decisions/0001-scope.md](docs/decisions/0001-scope.md)
 
 ---
@@ -40,9 +40,9 @@ Failure → Detection → Classification → Recovery Policy → Runbook Executi
 Literature review ✅ → Patroni setup ✅ → Patroni failover testing ✅ → Patroni documented ✅ → Scope frozen ✅
 → Microservices application ✅ (local) → BCDR hardening ✅ (readiness, shutdown, logs, e2e business flow)
 → Docker ✅ → Kubernetes ✅ → GCP/Terraform ✅ → Cloud SQL HA + PITR ✅ → App on GKE ✅
-→ BCDR Controller ✅ (skeleton) → First scenario ✅ (pod failure, mock/dry-run)
-→ Validator ⬜ (real 5-level, P7)  ◀── YOU ARE HERE → Metrics/Reports ⬜ (P8)
-→ More scenarios ⬜ (P9) → Experiments & evaluation ⬜ (P10)
+→ BCDR Controller ✅ (skeleton) → Validator ✅ (real 5-level, P7)
+→ Scenarios 1–3 ✅ (pod / node / bad-deploy, mock/dry-run)  ◀── YOU ARE HERE
+→ Metrics/Reports ⬜ (P8) → Scenarios 4–6 ⬜ (P9) → Experiments & evaluation ⬜ (P10)
 ```
 
 ### 1.2 What exists and works
@@ -349,11 +349,14 @@ steps:
 | 5 Business | Full transaction (from `scripts/e2e-business-flow.js`): login → product → inventory before → create order → inventory decreased → **notification exists for that order (G4)** → cancel → stock released | HTTP with probe identity |
 
 **Tasks**
-- [ ] Implement levels as independent functions returning `{level, status, checks[], duration_ms}`; validator stops at first failed level and reports which one.
-- [ ] Retry policy: business validation retried N times with backoff before declaring `VALIDATION_FAILED`.
-- [ ] Ensure probe orders are always cleaned up (cancel in `finally`).
+- [x] Implement levels as independent functions returning `{level, status, checks[], duration_ms}`; validator stops at first failed level and reports which one. *(2026-12-08 — `bcdr/controller/validator.js` rewritten: `levelInfrastructure` (adapter, SKIPPED when no cluster), `levelService` (/health+/ready ×5), `levelApi` (login JWT + products + authed orders), `levelDatabase` (inventory + notification rows), `levelBusiness` via `runBusinessFlow()`. `validateApplication()` runs 1–4 and returns `{status, failedLevel, levels, results}`; `validateBusinessTransaction()` runs level 5.)*
+- [x] Retry policy: business validation retried N times with backoff before declaring `VALIDATION_FAILED`. *(2026-12-08 — `BCDR_VALIDATE_RETRIES` (default 3) × `BCDR_VALIDATE_BACKOFF_MS` (default 3000, linear) inside `validateBusinessTransaction`.)*
+- [x] Ensure probe orders are always cleaned up (cancel in `finally`). *(2026-12-08 — satisfied by reusing `scripts/e2e-business-flow.js`, which cancels the probe order in its own `finally`.)*
+- [ ] **Live confirmation (owner):** bring the stack up (`docker compose -f docker/docker-compose.yml up` or deploy to kind) and run `node bcdr/cli.js validate` → expect `PASS`; then break one level (scale a deployment to 0 / stop the DB / stop the notification service) and confirm the reported `failedLevel`.
 
-**DoD:** validator correctly reports PASS on a healthy system and FAILs at the right level when you (a) scale a deployment to 0, (b) stop the DB, (c) break the notification service.
+**DoD:** validator correctly reports PASS on a healthy system and FAILs at the right level when you (a) scale a deployment to 0, (b) stop the DB, (c) break the notification service. ✅ *(logic verified 2026-12-08 — `bcdr/controller/validator.js` + `bcdr/tests/validator.test.js`: 10 tests covering healthy PASS, infra-SKIPPED-without-adapter, and FAIL at infrastructure / service / api / database / business, plus retry-then-pass; 36 Jest tests green, eslint clean. Live-stack confirmation pending above.)*
+
+**Wiring:** `controller/index.js` now selects the real validator on real runs and the PASS stub only for `--dry-run`/mock (`stub: opts.mock`); `cli.js validate [--dry-run]` toggles the same. Mock/dry-run pipeline and its tests are unchanged.
 
 ---
 
@@ -402,18 +405,23 @@ steps:
 
 ---
 
-### Phase 9 — Additional Scenarios (in this order; blueprint §23)
+### Phase 9 — Additional Scenarios (in this order; blueprint §23) · 🔄 *scenarios 1–3 done (mock/dry-run) 2026-12-08*
 
-| # | Scenario | Injection | Class → Policy | Recovery mechanism | Key metric | Priority |
-|---|---|---|---|---|---|---|
-| 1 | Pod failure | delete `order-service` pod | POD_FAILURE → self-healing | K8s ReplicaSet | RTO, downtime | **Mandatory** |
-| 2 | Node failure | cordon+drain or delete a GKE node VM | NODE_FAILURE → rescheduling | K8s scheduler + PDB/topology spread | RTO, downtime | **Mandatory** |
-| 3 | Bad deployment | roll out broken image tag / failing readiness | BAD_DEPLOYMENT → rollback | `kubectl rollout undo` via K8s API | RTO, downtime | **Mandatory** |
-| 4 | DB availability | `gcloud sql instances failover` (or restart) | DB_AVAILABILITY_FAILURE → Cloud SQL HA | Cloud SQL regional failover | RTO, downtime, data loss (≈0) | **Mandatory** |
-| 5 | Data corruption | controlled `DELETE`/`UPDATE` of orders after recording a marker time | DATA_CORRUPTION → PITR | Cloud SQL PITR clone → repoint app (Secret/ConfigMap) → rollout | **RPO, data loss** | Strongly recommended |
-| 6 | Infrastructure loss | `terraform destroy` of GKE (keep DB or restore from backup) | INFRASTRUCTURE_FAILURE → reconstruction | Terraform apply → DB restore → deploy → validate | RTO, RPO | Optional (only if 1–5 solid) |
+| # | Scenario | Injection | Class → Policy | Recovery mechanism | Key metric | Priority | Status |
+|---|---|---|---|---|---|---|---|
+| 1 | Pod failure | delete `order-service` pod | POD_FAILURE → self-healing | K8s ReplicaSet | RTO, downtime | **Mandatory** | ✅ mock/dry-run |
+| 2 | Node failure | cordon+drain or delete a GKE node VM | NODE_FAILURE → rescheduling | K8s scheduler + PDB/topology spread | RTO, downtime | **Mandatory** | ✅ mock/dry-run |
+| 3 | Bad deployment | roll out broken image tag / failing readiness | BAD_DEPLOYMENT → rollback | `kubectl rollout undo` via K8s API | RTO, downtime | **Mandatory** | ✅ mock/dry-run |
+| 4 | DB availability | `gcloud sql instances failover` (or restart) | DB_AVAILABILITY_FAILURE → Cloud SQL HA | Cloud SQL regional failover | RTO, downtime, data loss (≈0) | **Mandatory** | ⬜ |
+| 5 | Data corruption | controlled `DELETE`/`UPDATE` of orders after recording a marker time | DATA_CORRUPTION → PITR | Cloud SQL PITR clone → repoint app (Secret/ConfigMap) → rollout | **RPO, data loss** | Strongly recommended | ⬜ |
+| 6 | Infrastructure loss | `terraform destroy` of GKE (keep DB or restore from backup) | INFRASTRUCTURE_FAILURE → reconstruction | Terraform apply → DB restore → deploy → validate | RTO, RPO | Optional (only if 1–5 solid) | ⬜ |
 
 For each scenario: injector in `bcdr/scenarios/<name>/`, runbook YAML, classifier rule, adapter step(s), doc in `docs/runbooks/<name>.md`, and ≥ 1 successful measured run before moving on.
+
+- [x] Scenario 2 (node failure): injector `bcdr/scenarios/node_failure.js`, runbook `node_failure.yaml`, adapter `listNodes`/`failNode`, registry entry. *(2026-12-08 — `node bcdr/cli.js simulate node-failure --dry-run` → `RECOVERED`, class `NODE_FAILURE`, policy `kubernetes_rescheduling`, all 6 steps PASS; mock adapter reschedules evicted pods onto surviving nodes.)*
+- [x] Scenario 3 (bad deployment): injector `bcdr/scenarios/bad_deployment.js`, runbook `bad_deployment.yaml`, adapter `applyBadRevision`/`rolloutUndo`, registry entry. *(2026-12-08 — `node bcdr/cli.js simulate bad-deployment --dry-run` → `RECOVERED`, class `BAD_DEPLOYMENT`, policy `kubernetes_rollback`, `rollback_deployment` step PASS.)*
+- [ ] **Real-cluster runs (owner):** run scenarios 2 & 3 without `--dry-run` on kind/GKE to record real RTOs.
+- [ ] Scenarios 4–6 (DB availability, data corruption, infra loss).
 
 **DoD:** at least scenarios 1–4 complete end-to-end with reports.
 

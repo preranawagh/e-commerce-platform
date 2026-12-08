@@ -25,7 +25,10 @@ async function runScenario(scenarioName, opts = {}) {
   const target = opts.target || scenario.defaultTarget;
 
   const adapter = opts.adapter || createKubernetesAdapter({ mock: opts.mock, logger: log });
-  const validator = opts.validator || createValidator({ stub: true, logger: log });
+  // Real runs get the real 5-level validator; mock/dry-run keeps the PASS stub
+  // (there is no live stack to probe). The adapter feeds level-1 infrastructure.
+  const validator = opts.validator
+    || createValidator({ stub: opts.mock, logger: log, adapter, baseUrls: opts.baseUrls });
   const executor = createExecutor({ logger: log });
 
   log.info(`[${scenarioName}] adapter=${adapter.mode} target=${target} ns=${adapter.namespace}`);
@@ -41,7 +44,9 @@ async function runScenario(scenarioName, opts = {}) {
     failure: scenario.failure,
     failureAt: injection.failureAt,
     reportsDir: opts.reportsDir,
-    signals: { failure: scenario.failure, resource: target, pod_not_ready: true }
+    // Each scenario contributes its own distinguishing signal (pod_not_ready /
+    // node_not_ready / bad_revision) so the classifier routes it correctly.
+    signals: { failure: scenario.failure, resource: target, ...(scenario.signals || { pod_not_ready: true }) }
   });
   const tracker = new Tracker(incident);
   log.info(`[${scenarioName}] ${incident.incident_id} detected`);

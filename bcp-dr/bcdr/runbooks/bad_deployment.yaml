@@ -1,0 +1,18 @@
+# Scenario 3 — bad deployment. The recovery MECHANISM is a Kubernetes rollback:
+# a new revision is failing readiness / crash-looping, so the controller rolls the
+# Deployment back to the previous good revision (`kubectl rollout undo`), waits for
+# it to become available, then proves the app and a real business transaction work
+# before declaring RECOVERED (ground rule 6). The controller does not hand-edit
+# pods — it invokes Kubernetes' own rollback and observes it.
+
+failure: bad_deployment
+mechanism: kubernetes_rollback
+timeout_seconds: 300
+steps:
+  - verify_failure
+  - rollback_deployment
+  - name: wait_for_pod_ready
+    timeout_seconds: 180
+  - validate_application
+  - validate_business_transaction
+  - record_metrics

@@ -57,10 +57,10 @@ program
 
 program
   .command('validate')
-  .option('--dry-run', 'use the validator stub (Phase 6 default)', true)
-  .description('run the application validator only')
-  .action(async () => {
-    const validator = createValidator({ stub: true, logger: consoleLogger() });
+  .option('--dry-run', 'use the validator stub instead of probing a live stack', false)
+  .description('run the 5-level application validator against a running stack')
+  .action(async (opts) => {
+    const validator = createValidator({ stub: opts.dryRun, logger: consoleLogger() });
     const app = await validator.validateApplication();
     const biz = await validator.validateBusinessTransaction();
     const ok = app.status === 'PASS' && biz.status === 'PASS';

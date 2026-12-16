@@ -17,21 +17,37 @@ const { createExecutor } = require('./executor');
 const { createValidator } = require('./validator');
 const { createKubernetesAdapter } = require('../adapters/kubernetes');
 const scenarios = require('../scenarios');
+const { createAvailabilityProber, createWriteAckGenerator } = require('../probes');
 
-// opts: { target, mock, logger, reportsDir, adapter, validator }
+// opts: { target, mock, logger, reportsDir, adapter, validator, probeUrl, writeImpl, verifyImpl }
 async function runScenario(scenarioName, opts = {}) {
   const log = opts.logger || consoleLogger();
   const scenario = scenarios.get(scenarioName);
   const target = opts.target || scenario.defaultTarget;
 
   const adapter = opts.adapter || createKubernetesAdapter({ mock: opts.mock, logger: log });
-  // Real runs get the real 5-level validator; mock/dry-run keeps the PASS stub
-  // (there is no live stack to probe). The adapter feeds level-1 infrastructure.
   const validator = opts.validator
     || createValidator({ stub: opts.mock, logger: log, adapter, baseUrls: opts.baseUrls });
   const executor = createExecutor({ logger: log });
 
+  // Phase 8: availability prober + write-ack generator
+  const prober = opts.prober || createAvailabilityProber({
+    url: opts.probeUrl || (opts.mock ? undefined : 'http://localhost:3004/health'),
+    logger: log,
+    ...(opts.mock ? { fetchImpl: mockFetch } : {})
+  });
+  const writeAck = opts.writeAck || createWriteAckGenerator({
+    writeImpl: opts.writeImpl || null,
+    verifyImpl: opts.verifyImpl || null,
+    enabled: !opts.mock,
+    logger: log
+  });
+
   log.info(`[${scenarioName}] adapter=${adapter.mode} target=${target} ns=${adapter.namespace}`);
+
+  // Start probes BEFORE fault injection
+  prober.start();
+  writeAck.start();
 
   // 1. Inject the fault. The injector records the failure moment (t_failure).
   const injection = await scenario.inject({ adapter, target, logger: log });
@@ -44,8 +60,6 @@ async function runScenario(scenarioName, opts = {}) {
     failure: scenario.failure,
     failureAt: injection.failureAt,
     reportsDir: opts.reportsDir,
-    // Each scenario contributes its own distinguishing signal (pod_not_ready /
-    // node_not_ready / bad_revision) so the classifier routes it correctly.
     signals: { failure: scenario.failure, resource: target, ...(scenario.signals || { pod_not_ready: true }) }
   });
   const tracker = new Tracker(incident);
@@ -74,13 +88,25 @@ async function runScenario(scenarioName, opts = {}) {
     tracker.fail(err.message);
   }
 
+  // Stop probes after the run
+  prober.stop();
+  writeAck.stop();
+
   // 6. Metrics + report (always written, success or failure).
-  incident.metrics = metrics.compute(incident, ctx);
+  const probeSummary = prober.summary();
+  const writeAckSummary = await writeAck.verify();
+  incident.metrics = metrics.compute(incident, ctx, { probeSummary, writeAckSummary });
   const reportPath = reporter.write(incident, { dir: opts.reportsDir });
+  reporter.writeMarkdown(incident, { dir: opts.reportsDir });
+  reporter.appendCsv(incident, { dir: opts.reportsDir });
   incident.report_path = reportPath;
   log.info(`[${scenarioName}] ${incident.incident_id} → ${incident.state} | report ${reportPath}`);
 
   return incident;
+}
+
+function mockFetch() {
+  return Promise.resolve({ status: 200, ok: true, json: () => Promise.resolve({}) });
 }
 
 function consoleLogger() {

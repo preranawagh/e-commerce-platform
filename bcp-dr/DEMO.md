@@ -171,6 +171,14 @@ classification, each recovery step, validation result, and measured RTO.
 node bcdr/cli.js report INC-001
 ```
 
+**4.5 — Show the summary table (all incidents side by side, Phase 8 metrics):**
+
+```powershell
+node bcdr/cli.js summary
+```
+
+Shows detection latency, infrastructure recovery, RTO, downtime, RPO, and data-loss classification for every run. The same data is also in `bcdr/reports/results.csv` and in Markdown files (`bcdr/reports/INC-*.md`).
+
 ---
 
 ## Stage 5 — (OPTIONAL) Show it running live on the cloud
@@ -207,7 +215,7 @@ cd C:\Users\waghp\Desktop\e-commerce-platform\bcp-dr\terraform\environments\dev;
 
 ## Quick reference — shortest local demo (no cloud)
 
-1.2 -> 1.3 -> open http://localhost:8088 -> 2.1 -> 2.2 -> 3.2 -> 3.3 -> 3.4 -> 3.6 -> 4.0 -> 4.1 -> 4.2 -> 4.3 -> 4.4 -> 6.1
+1.2 -> 1.3 -> open http://localhost:8088 -> 2.1 -> 2.2 -> 3.2 -> 3.3 -> 3.4 -> 3.6 -> 4.0 -> 4.1 -> 4.2 -> 4.3 -> 4.4 -> 4.5 -> 6.1
 
 ## Notes
 

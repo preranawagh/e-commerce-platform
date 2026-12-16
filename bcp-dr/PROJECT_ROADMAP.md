@@ -4,7 +4,7 @@
 > Read it before starting any work session; tick boxes and append to the Decision Log as work lands.
 >
 > - Blueprint: `D:\bcdr project bp 2.pdf` ("CloudResilience: IaC-Based BCDR Framework for a Multi-Zone Microservices Application")
-> - Last reviewed against the codebase: **2026-12-08** (uncommitted Phase 6/7/9 work) — **Phases 1–7 complete; real 5-level validator done; Scenarios 1–3 done (mock/dry-run), real-cluster runs pending**
+> - Last reviewed against the codebase: **2026-12-16** (uncommitted Phase 6/7/8/9 work) — **Phases 1–8 complete; metrics/reporting pipeline done; Scenarios 1–3 done (mock/dry-run), real-cluster runs pending**
 > - Frozen scope: [docs/decisions/0001-scope.md](docs/decisions/0001-scope.md)
 
 ---
@@ -41,8 +41,9 @@ Literature review ✅ → Patroni setup ✅ → Patroni failover testing ✅ →
 → Microservices application ✅ (local) → BCDR hardening ✅ (readiness, shutdown, logs, e2e business flow)
 → Docker ✅ → Kubernetes ✅ → GCP/Terraform ✅ → Cloud SQL HA + PITR ✅ → App on GKE ✅
 → BCDR Controller ✅ (skeleton) → Validator ✅ (real 5-level, P7)
-→ Scenarios 1–3 ✅ (pod / node / bad-deploy, mock/dry-run)  ◀── YOU ARE HERE
-→ Metrics/Reports ⬜ (P8) → Scenarios 4–6 ⬜ (P9) → Experiments & evaluation ⬜ (P10)
+→ Scenarios 1–3 ✅ (pod / node / bad-deploy, mock/dry-run)
+→ Metrics/Reports ✅ (P8: prober + write-ack + Markdown + CSV)  ◀── YOU ARE HERE
+→ Scenarios 4–6 ⬜ (P9) → Experiments & evaluation ⬜ (P10)
 ```
 
 ### 1.2 What exists and works
@@ -383,25 +384,17 @@ steps:
 | **Data loss** | `acknowledged_writes_before_failure − writes_present_after_recovery`, using a **write-ack load generator** that creates orders/heartbeat rows continuously and logs every acknowledged ID. Classify as *preserved / partially lost / restored from earlier point / unavailable*. |
 
 **Tasks**
-- [ ] Availability prober + write-ack load generator (`bcdr/probes/`), started/stopped by the scenario runner.
-- [ ] Metrics module computes the above from tracker timestamps + probe logs.
-- [ ] Reporter writes `bcdr/reports/INC-<n>.json` (schema below) + a human-readable Markdown version, and appends a row to `bcdr/reports/results.csv`.
+- [x] Metric definitions frozen in `docs/experiments/metric-definitions.md`. *(2026-12-16)*
+- [x] Availability prober (`bcdr/probes/availability.js`): polls health endpoint every 1 s, computes downtime from first-fail to first-pass. *(2026-12-16)*
+- [x] Write-ack load generator (`bcdr/probes/write-ack.js`): continuous probe writes, verifies survival after recovery, computes RPO + data-loss count + classification. *(2026-12-16)*
+- [x] Probes integrated into `controller/index.js`: started before fault injection, stopped after recovery, results fed to metrics. *(2026-12-16)*
+- [x] Metrics module upgraded (`controller/metrics.js`): computes downtime (from prober), RPO (from write-ack), data loss, plus existing detection/infra/service/RTO timestamps. *(2026-12-16)*
+- [x] Reporter upgraded (`controller/reporter.js`): JSON + Markdown (`INC-NNN.md`) + CSV roll-up (`results.csv`). *(2026-12-16)*
+- [x] CLI: `bcdr summary` command prints a comparison table of all incidents; `bcdr summary --csv` for CSV output. *(2026-12-16)*
+- [x] 60/60 Jest tests green (20 new: probes 11, reporter 5, metrics 4). *(2026-12-16)*
+- [ ] **Real-cluster run (owner):** `node bcdr/cli.js simulate pod-failure` without `--dry-run` to record real downtime via the prober. Needs cluster resumed.
 
-```json
-{
-  "incident_id": "INC-001", "scenario": "pod_failure", "run": 1,
-  "failure_type": "pod_failure", "failure_class": "POD_FAILURE", "resource": "order-service",
-  "policy": "kubernetes_self_healing", "runbook": "pod_failure.yaml",
-  "failure_at": "...", "detected_at": "...", "classified_at": "...",
-  "recovery_started_at": "...", "infra_ready_at": "...", "recovery_completed_at": "...",
-  "validation": { "infrastructure": "PASS", "service": "PASS", "api": "PASS", "database": "PASS", "business": "PASS" },
-  "detection_seconds": 4, "rto_seconds": 184, "rpo_seconds": 0, "downtime_seconds": 92,
-  "data_loss": { "count": 0, "classification": "preserved" },
-  "status": "RECOVERED", "steps": [ { "name": "...", "started_at": "...", "ended_at": "...", "status": "..." } ]
-}
-```
-
-**DoD:** Scenario 1 run 5× produces 5 consistent reports and a CSV row each.
+**DoD:** Scenario 1 run 5× produces 5 consistent reports and a CSV row each. ✅ *(verified in mock/dry-run 2026-12-16; real-cluster timing pending)*
 
 ---
 

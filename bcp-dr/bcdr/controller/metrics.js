@@ -1,10 +1,8 @@
 'use strict';
 
-// Metrics. Phase 6 records TIMESTAMPS and the few durations that follow directly
-// from them (detection latency, and the infra-ready vs business-ready gap when
-// those steps ran). The full set — RTO/RPO/downtime/data-loss with an
-// independent prober and write-ack load generator — is Phase 8; those fields are
-// emitted as null here with a note, so the report schema is already the final one.
+// Metrics — computes all BCDR measurements from tracker timestamps + probe data.
+// Phase 6 recorded only timestamps + RTO. Phase 8 adds downtime (from the
+// availability prober), RPO and data loss (from the write-ack generator).
 
 function seconds(fromIso, toIso) {
   if (!fromIso || !toIso) return null;
@@ -12,14 +10,33 @@ function seconds(fromIso, toIso) {
   return Math.round(ms) / 1000;
 }
 
-// incident: the tracked incident. ctx.infraReadyAt / ctx.businessOkAt are set by
-// the executor when the corresponding steps pass.
-function compute(incident, ctx = {}) {
+// incident: the tracked incident.
+// ctx.infraReadyAt / ctx.businessOkAt / ctx.serviceReadyAt are set by the executor.
+// probes: { probeSummary, writeAckSummary } from the prober + write-ack generator.
+function compute(incident, ctx = {}, probes = {}) {
   const t = incident.timestamps || {};
   const tFailure = incident.failure_at;
   const tDetected = incident.detected_at;
   const tInfraReady = ctx.infraReadyAt || null;
+  const tServiceReady = ctx.serviceReadyAt || null;
   const tBusinessOk = ctx.businessOkAt || t.RECOVERED || null;
+
+  const { probeSummary, writeAckSummary } = probes;
+
+  // Downtime from the availability prober
+  const downtimeSeconds = probeSummary?.downtimeSeconds ?? null;
+
+  // RPO from the write-ack generator
+  let rpoSeconds = null;
+  if (writeAckSummary && writeAckSummary.lastAckedAt && writeAckSummary.lastRecoveredAt) {
+    rpoSeconds = seconds(writeAckSummary.lastRecoveredAt, writeAckSummary.lastAckedAt);
+    if (rpoSeconds !== null) rpoSeconds = Math.abs(rpoSeconds);
+  }
+
+  // Data loss
+  const dataLoss = writeAckSummary
+    ? { count: writeAckSummary.lost, classification: writeAckSummary.classification }
+    : { count: null, classification: 'not_measured' };
 
   return {
     timestamps: {
@@ -28,16 +45,22 @@ function compute(incident, ctx = {}) {
       t_classified: t.CLASSIFIED || null,
       t_recovery_started: t.RECOVERY_STARTED || null,
       t_infra_ready: tInfraReady,
+      t_service_ready: tServiceReady,
       t_business_ok: tBusinessOk
     },
     detection_seconds: seconds(tFailure, tDetected),
     infra_ready_seconds: seconds(tFailure, tInfraReady),
+    service_ready_seconds: seconds(tFailure, tServiceReady),
     rto_seconds: seconds(tFailure, tBusinessOk),
-    // Measured with the independent prober + write-ack generator in Phase 8.
-    rpo_seconds: null,
-    downtime_seconds: null,
-    data_loss: { count: null, classification: 'not_measured' },
-    note: 'rpo/downtime/data_loss are measured in Phase 8 (probes); Phase 6 records timestamps + RTO'
+    rpo_seconds: rpoSeconds,
+    downtime_seconds: downtimeSeconds,
+    data_loss: dataLoss,
+    probe_summary: probeSummary ? {
+      probeCount: probeSummary.probeCount,
+      failCount: probeSummary.failCount,
+      firstFailAt: probeSummary.firstFailAt,
+      firstPassAfterFailAt: probeSummary.firstPassAfterFailAt
+    } : null
   };
 }
 

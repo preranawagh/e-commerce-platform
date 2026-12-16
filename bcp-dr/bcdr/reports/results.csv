@@ -2,3 +2,6 @@ incident_id,scenario,failure_class,resource,state,detection_s,infra_ready_s,serv
 INC-008,pod-failure,POD_FAILURE,order-service,RECOVERED,0.001,0.324,,0.326,,,0,not_measured,2026-12-16T13:10:33.356Z
 INC-009,node-failure,NODE_FAILURE,order-service,RECOVERED,0.001,0.324,,0.326,,,0,not_measured,2026-12-16T13:10:43.906Z
 INC-010,bad-deployment,BAD_DEPLOYMENT,order-service,RECOVERED,0.001,0.326,,0.328,,,0,not_measured,2026-12-16T13:10:44.653Z
+INC-011,db-failure,DB_AVAILABILITY_FAILURE,order-service,RECOVERED,0,0.566,,0.566,,,0,not_measured,2026-12-16T18:07:09.993Z
+INC-012,data-corruption,DATA_CORRUPTION,order-service,RECOVERED,0,0.321,,0.323,,,0,not_measured,2026-12-16T18:07:10.694Z
+INC-013,infrastructure-failure,INFRASTRUCTURE_FAILURE,order-service,RECOVERED,0.001,0.629,,0.631,,,0,not_measured,2026-12-16T18:07:11.681Z

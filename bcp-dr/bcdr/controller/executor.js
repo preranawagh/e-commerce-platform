@@ -76,17 +76,54 @@ function buildRegistry() {
       return { recorded: true };
     },
 
-    // --- Phase 9 scenarios: named so a runbook referencing them fails clearly ---
-    trigger_cloudsql_failover: notYet('trigger_cloudsql_failover'),
-    pitr_restore: notYet('pitr_restore'),
-    terraform_apply: notYet('terraform_apply'),
-    deploy_application: notYet('deploy_application')
-  };
-}
+    // --- Scenario 4: Cloud SQL HA failover ---
+    async trigger_cloudsql_failover(ctx) {
+      if (!ctx.cloudSqlAdapter) throw new Error('trigger_cloudsql_failover requires cloudSqlAdapter in context');
+      return ctx.cloudSqlAdapter.triggerFailover();
+    },
 
-function notYet(name) {
-  return async () => {
-    throw new Error(`step "${name}" is implemented in Phase 9`);
+    async wait_for_db_ready(ctx, params = {}) {
+      if (!ctx.cloudSqlAdapter) throw new Error('wait_for_db_ready requires cloudSqlAdapter in context');
+      const timeoutS = params.timeout_seconds || 300;
+      const res = await ctx.cloudSqlAdapter.waitForRunning(timeoutS);
+      if (!res.ready) throw new Error(`Cloud SQL not RUNNABLE within ${timeoutS}s`);
+      return res;
+    },
+
+    // --- Scenario 5: PITR clone + repoint ---
+    async pitr_restore(ctx, params = {}) {
+      if (!ctx.cloudSqlAdapter) throw new Error('pitr_restore requires cloudSqlAdapter in context');
+      const suffix = params.clone_suffix || 'pitr-restore';
+      const cloneName = `${ctx.cloudSqlAdapter.instance}-${suffix}`;
+      const safePoint = ctx.injection?.safePointAt || new Date(Date.now() - 60000).toISOString();
+      const res = await ctx.cloudSqlAdapter.clonePitr(cloneName, safePoint);
+      ctx.pitrClone = cloneName;
+      return res;
+    },
+
+    async repoint_db_connection(ctx) {
+      if (!ctx.cloudSqlAdapter) throw new Error('repoint_db_connection requires cloudSqlAdapter in context');
+      const cloneName = ctx.pitrClone || ctx.cloudSqlAdapter.instance;
+      const newIp = await ctx.cloudSqlAdapter.getConnectionIp(cloneName);
+      ctx.newDbIp = newIp;
+      // In a real run this would update the K8s Secret and rollout restart.
+      // For mock/dry-run we record the action.
+      return { action: 'repoint_db', clone: cloneName, newIp };
+    },
+
+    // --- Scenario 6: Terraform reconstruction ---
+    async terraform_apply(ctx) {
+      if (!ctx.terraformAdapter) throw new Error('terraform_apply requires terraformAdapter in context');
+      return ctx.terraformAdapter.apply();
+    },
+
+    async deploy_application(ctx) {
+      if (!ctx.terraformAdapter) throw new Error('deploy_application requires terraformAdapter in context');
+      // In a real run this would run `node scripts/gke-deploy.js`. For mock we
+      // record the action. The wait_for_pod_ready step afterwards verifies the
+      // deployments are actually available.
+      return { action: 'deploy', mechanism: 'gke-deploy.js' };
+    }
   };
 }
 

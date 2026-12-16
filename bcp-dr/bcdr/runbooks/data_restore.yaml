@@ -1,0 +1,26 @@
+# Scenario 5 — Data corruption / PITR restore. The recovery MECHANISM is
+# Cloud SQL point-in-time recovery: clone the primary instance to the safe
+# point recorded before the corruption, repoint the application at the clone
+# (update the K8s Secret/ConfigMap with the new IP), roll out the services,
+# then validate that data is intact and the business transaction passes.
+#
+# Key metric: RPO (how much data was lost between the last recovered write and
+# the corruption) and data-loss count (via write-ack generator).
+
+failure: data_corruption
+mechanism: cloudsql_pitr_restore
+timeout_seconds: 900
+steps:
+  - name: pitr_restore
+    params:
+      clone_suffix: pitr-restore
+    timeout_seconds: 600
+  - name: repoint_db_connection
+    timeout_seconds: 60
+  - name: wait_for_pod_ready
+    params:
+      deployment: order-service
+    timeout_seconds: 180
+  - validate_application
+  - validate_business_transaction
+  - record_metrics

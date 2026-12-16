@@ -1,19 +1,24 @@
 'use strict';
 
-// Scenario registry. Scenario 1 (pod failure), Scenario 2 (node failure) and
-// Scenario 3 (bad deployment) are implemented and run on the Kubernetes-mechanism
-// path (mock/dry-run or a real cluster). Scenarios 4–6 (DB failover, data
-// corruption/PITR, infra loss) need the cloud and register here later.
-// Each scenario exports { name, failure, defaultTarget, signals, inject }.
+// Scenario registry. All 6 failure scenarios from the blueprint (§23).
+// Scenarios 1–3 use the Kubernetes adapter; scenarios 4–5 use Cloud SQL;
+// scenario 6 uses Terraform. Each exports { name, failure, defaultTarget,
+// signals, inject }.
 
 const podFailure = require('./pod_failure');
 const nodeFailure = require('./node_failure');
 const badDeployment = require('./bad_deployment');
+const dbFailure = require('./db_failure');
+const dataCorruption = require('./data_corruption');
+const infrastructureFailure = require('./infrastructure_failure');
 
 const REGISTRY = {
   [podFailure.name]: podFailure,
   [nodeFailure.name]: nodeFailure,
-  [badDeployment.name]: badDeployment
+  [badDeployment.name]: badDeployment,
+  [dbFailure.name]: dbFailure,
+  [dataCorruption.name]: dataCorruption,
+  [infrastructureFailure.name]: infrastructureFailure
 };
 
 // Accept both 'pod_failure' and the CLI-friendly 'pod-failure'.

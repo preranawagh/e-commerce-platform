@@ -16,16 +16,20 @@ const { Tracker, STATES } = require('./tracker');
 const { createExecutor } = require('./executor');
 const { createValidator } = require('./validator');
 const { createKubernetesAdapter } = require('../adapters/kubernetes');
+const { createCloudSqlAdapter } = require('../adapters/cloudsql');
+const { createTerraformAdapter } = require('../adapters/terraform');
 const scenarios = require('../scenarios');
 const { createAvailabilityProber, createWriteAckGenerator } = require('../probes');
 
-// opts: { target, mock, logger, reportsDir, adapter, validator, probeUrl, writeImpl, verifyImpl }
+// opts: { target, mock, logger, reportsDir, adapter, cloudSqlAdapter, terraformAdapter, validator, probeUrl, writeImpl, verifyImpl }
 async function runScenario(scenarioName, opts = {}) {
   const log = opts.logger || consoleLogger();
   const scenario = scenarios.get(scenarioName);
   const target = opts.target || scenario.defaultTarget;
 
   const adapter = opts.adapter || createKubernetesAdapter({ mock: opts.mock, logger: log });
+  const cloudSqlAdapter = opts.cloudSqlAdapter || createCloudSqlAdapter({ mock: opts.mock, logger: log });
+  const terraformAdapter = opts.terraformAdapter || createTerraformAdapter({ mock: opts.mock, logger: log });
   const validator = opts.validator
     || createValidator({ stub: opts.mock, logger: log, adapter, baseUrls: opts.baseUrls });
   const executor = createExecutor({ logger: log });
@@ -49,8 +53,8 @@ async function runScenario(scenarioName, opts = {}) {
   prober.start();
   writeAck.start();
 
-  // 1. Inject the fault. The injector records the failure moment (t_failure).
-  const injection = await scenario.inject({ adapter, target, logger: log });
+  // 1. Inject the fault. Scenarios 4–6 get the cloud adapters.
+  const injection = await scenario.inject({ adapter, cloudSqlAdapter, terraformAdapter, target, logger: log });
   log.info(`[${scenarioName}] fault injected: ${JSON.stringify(injection.detail)}`);
 
   // 2. Detector creates the incident.
@@ -65,7 +69,7 @@ async function runScenario(scenarioName, opts = {}) {
   const tracker = new Tracker(incident);
   log.info(`[${scenarioName}] ${incident.incident_id} detected`);
 
-  const ctx = { incident, tracker, adapter, validator, target };
+  const ctx = { incident, tracker, adapter, cloudSqlAdapter, terraformAdapter, validator, target, injection };
 
   try {
     // 3. Classify.

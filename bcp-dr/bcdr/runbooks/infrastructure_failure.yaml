@@ -1,0 +1,21 @@
+# Scenario 6 — Infrastructure loss. The recovery MECHANISM is Terraform
+# reconstruction: rebuild the entire GKE cluster + networking from the
+# Terraform state, then deploy the application, then validate it end-to-end.
+# This is the longest recovery path and proves that IaC makes the
+# infrastructure reproducible.
+
+failure: infrastructure_failure
+mechanism: terraform_reconstruction
+timeout_seconds: 1800
+steps:
+  - name: terraform_apply
+    timeout_seconds: 900
+  - name: deploy_application
+    timeout_seconds: 300
+  - name: wait_for_pod_ready
+    params:
+      deployment: order-service
+    timeout_seconds: 300
+  - validate_application
+  - validate_business_transaction
+  - record_metrics

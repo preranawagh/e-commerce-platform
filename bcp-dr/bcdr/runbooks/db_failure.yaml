@@ -1,0 +1,21 @@
+# Scenario 4 — DB availability failure. The recovery MECHANISM is Cloud SQL
+# regional HA failover: the standby instance promotes automatically and the app
+# reconnects via the same private IP. The controller triggers the failover,
+# waits for Cloud SQL to reach RUNNABLE, then validates the full application
+# and a real business transaction before declaring RECOVERED (ground rule 6).
+
+failure: db_failure
+mechanism: cloudsql_ha_failover
+timeout_seconds: 600
+steps:
+  - name: trigger_cloudsql_failover
+    timeout_seconds: 300
+  - name: wait_for_db_ready
+    timeout_seconds: 300
+  - name: wait_for_pod_ready
+    params:
+      deployment: order-service
+    timeout_seconds: 180
+  - validate_application
+  - validate_business_transaction
+  - record_metrics

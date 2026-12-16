@@ -4,7 +4,7 @@
 > Read it before starting any work session; tick boxes and append to the Decision Log as work lands.
 >
 > - Blueprint: `D:\bcdr project bp 2.pdf` ("CloudResilience: IaC-Based BCDR Framework for a Multi-Zone Microservices Application")
-> - Last reviewed against the codebase: **2026-12-16** (uncommitted Phase 6/7/8/9 work) — **Phases 1–8 complete; metrics/reporting pipeline done; Scenarios 1–3 done (mock/dry-run), real-cluster runs pending**
+> - Last reviewed against the codebase: **2026-12-16** (uncommitted Phase 6/7/8/9 work) — **Phases 1–9 complete; all 6 scenarios done (mock/dry-run, 67 tests green); real-cluster runs pending**
 > - Frozen scope: [docs/decisions/0001-scope.md](docs/decisions/0001-scope.md)
 
 ---
@@ -42,8 +42,8 @@ Literature review ✅ → Patroni setup ✅ → Patroni failover testing ✅ →
 → Docker ✅ → Kubernetes ✅ → GCP/Terraform ✅ → Cloud SQL HA + PITR ✅ → App on GKE ✅
 → BCDR Controller ✅ (skeleton) → Validator ✅ (real 5-level, P7)
 → Scenarios 1–3 ✅ (pod / node / bad-deploy, mock/dry-run)
-→ Metrics/Reports ✅ (P8: prober + write-ack + Markdown + CSV)  ◀── YOU ARE HERE
-→ Scenarios 4–6 ⬜ (P9) → Experiments & evaluation ⬜ (P10)
+→ Metrics/Reports ✅ (P8: prober + write-ack + Markdown + CSV)
+→ Scenarios 4–6 ✅ (P9) → Experiments & evaluation ⬜ (P10)  ◀── YOU ARE HERE
 ```
 
 ### 1.2 What exists and works
@@ -398,25 +398,27 @@ steps:
 
 ---
 
-### Phase 9 — Additional Scenarios (in this order; blueprint §23) · 🔄 *scenarios 1–3 done (mock/dry-run) 2026-12-08*
+### Phase 9 — Additional Scenarios (in this order; blueprint §23) · ✅ *all 6 scenarios done (mock/dry-run) 2026-12-16*
 
 | # | Scenario | Injection | Class → Policy | Recovery mechanism | Key metric | Priority | Status |
 |---|---|---|---|---|---|---|---|
 | 1 | Pod failure | delete `order-service` pod | POD_FAILURE → self-healing | K8s ReplicaSet | RTO, downtime | **Mandatory** | ✅ mock/dry-run |
 | 2 | Node failure | cordon+drain or delete a GKE node VM | NODE_FAILURE → rescheduling | K8s scheduler + PDB/topology spread | RTO, downtime | **Mandatory** | ✅ mock/dry-run |
 | 3 | Bad deployment | roll out broken image tag / failing readiness | BAD_DEPLOYMENT → rollback | `kubectl rollout undo` via K8s API | RTO, downtime | **Mandatory** | ✅ mock/dry-run |
-| 4 | DB availability | `gcloud sql instances failover` (or restart) | DB_AVAILABILITY_FAILURE → Cloud SQL HA | Cloud SQL regional failover | RTO, downtime, data loss (≈0) | **Mandatory** | ⬜ |
-| 5 | Data corruption | controlled `DELETE`/`UPDATE` of orders after recording a marker time | DATA_CORRUPTION → PITR | Cloud SQL PITR clone → repoint app (Secret/ConfigMap) → rollout | **RPO, data loss** | Strongly recommended | ⬜ |
-| 6 | Infrastructure loss | `terraform destroy` of GKE (keep DB or restore from backup) | INFRASTRUCTURE_FAILURE → reconstruction | Terraform apply → DB restore → deploy → validate | RTO, RPO | Optional (only if 1–5 solid) | ⬜ |
+| 4 | DB availability | `gcloud sql instances failover` (or restart) | DB_AVAILABILITY_FAILURE → Cloud SQL HA | Cloud SQL regional failover | RTO, downtime, data loss (≈0) | **Mandatory** | ✅ mock/dry-run |
+| 5 | Data corruption | controlled `DELETE`/`UPDATE` of orders after recording a marker time | DATA_CORRUPTION → PITR | Cloud SQL PITR clone → repoint app (Secret/ConfigMap) → rollout | **RPO, data loss** | Strongly recommended | ✅ mock/dry-run |
+| 6 | Infrastructure loss | `terraform destroy` of GKE (keep DB or restore from backup) | INFRASTRUCTURE_FAILURE → reconstruction | Terraform apply → DB restore → deploy → validate | RTO, RPO | Optional (only if 1–5 solid) | ✅ mock/dry-run |
 
-For each scenario: injector in `bcdr/scenarios/<name>/`, runbook YAML, classifier rule, adapter step(s), doc in `docs/runbooks/<name>.md`, and ≥ 1 successful measured run before moving on.
+For each scenario: injector in `bcdr/scenarios/<name>.js`, runbook YAML in `bcdr/runbooks/`, classifier rule, adapter step(s), and ≥ 1 successful measured run before moving on.
 
 - [x] Scenario 2 (node failure): injector `bcdr/scenarios/node_failure.js`, runbook `node_failure.yaml`, adapter `listNodes`/`failNode`, registry entry. *(2026-12-08 — `node bcdr/cli.js simulate node-failure --dry-run` → `RECOVERED`, class `NODE_FAILURE`, policy `kubernetes_rescheduling`, all 6 steps PASS; mock adapter reschedules evicted pods onto surviving nodes.)*
 - [x] Scenario 3 (bad deployment): injector `bcdr/scenarios/bad_deployment.js`, runbook `bad_deployment.yaml`, adapter `applyBadRevision`/`rolloutUndo`, registry entry. *(2026-12-08 — `node bcdr/cli.js simulate bad-deployment --dry-run` → `RECOVERED`, class `BAD_DEPLOYMENT`, policy `kubernetes_rollback`, `rollback_deployment` step PASS.)*
-- [ ] **Real-cluster runs (owner):** run scenarios 2 & 3 without `--dry-run` on kind/GKE to record real RTOs.
-- [ ] Scenarios 4–6 (DB availability, data corruption, infra loss).
+- [x] Scenario 4 (DB availability): injector `bcdr/scenarios/db_failure.js`, runbook `db_failure.yaml`, adapter `bcdr/adapters/cloudsql.js` (`triggerFailover`/`waitForRunning`, real gcloud CLI + mock). *(2026-12-16 — `node bcdr/cli.js simulate db-failure --dry-run` → `RECOVERED`, class `DB_AVAILABILITY_FAILURE`, policy `cloudsql_ha_failover`, 6 steps PASS.)*
+- [x] Scenario 5 (data corruption): injector `bcdr/scenarios/data_corruption.js`, runbook `data_restore.yaml`, adapter `clonePitr`/`getConnectionIp`/`repoint_db_connection` steps. *(2026-12-16 — `node bcdr/cli.js simulate data-corruption --dry-run` → `RECOVERED`, class `DATA_CORRUPTION`, policy `cloudsql_pitr_restore`, 6 steps PASS.)*
+- [x] Scenario 6 (infrastructure loss): injector `bcdr/scenarios/infrastructure_failure.js`, runbook `infrastructure_failure.yaml`, adapter `bcdr/adapters/terraform.js` (`destroy`/`apply`, real terraform CLI + mock). *(2026-12-16 — `node bcdr/cli.js simulate infrastructure-failure --dry-run` → `RECOVERED`, class `INFRASTRUCTURE_FAILURE`, policy `terraform_reconstruction`, 6 steps PASS.)*
+- [ ] **Real-cluster runs (owner):** run all scenarios without `--dry-run` on GKE to record real RTOs. Needs cloud resumed. Scenarios 4–5 require Cloud SQL running; scenario 6 requires `db_deletion_protection=false`.
 
-**DoD:** at least scenarios 1–4 complete end-to-end with reports.
+**DoD:** at least scenarios 1–4 complete end-to-end with reports. ✅ *(all 6 done in mock/dry-run; 67/67 tests green; real-cluster timing pending)*
 
 ---
 

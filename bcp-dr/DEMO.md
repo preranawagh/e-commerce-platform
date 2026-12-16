@@ -179,6 +179,36 @@ node bcdr/cli.js summary
 
 Shows detection latency, infrastructure recovery, RTO, downtime, RPO, and data-loss classification for every run. The same data is also in `bcdr/reports/results.csv` and in Markdown files (`bcdr/reports/INC-*.md`).
 
+**4.6 — Scenario 4 — DB availability failure (Cloud SQL HA failover).**
+Triggers a Cloud SQL failover; the HA standby promotes. Classifies as `DB_AVAILABILITY_FAILURE`,
+policy `cloudsql_ha_failover`, runbook `db_failure.yaml`.
+
+```powershell
+node bcdr/cli.js simulate db-failure --dry-run
+```
+
+**4.7 — Scenario 5 — data corruption (PITR restore).**
+Simulates accidental data deletion; recovers via PITR clone + DB repoint + rollout.
+Classifies as `DATA_CORRUPTION`, policy `cloudsql_pitr_restore`, runbook `data_restore.yaml`.
+
+```powershell
+node bcdr/cli.js simulate data-corruption --dry-run
+```
+
+**4.8 — Scenario 6 — infrastructure loss (Terraform reconstruction).**
+Destroys the GKE cluster; rebuilds from IaC with `terraform apply` + deploy + validate.
+Classifies as `INFRASTRUCTURE_FAILURE`, policy `terraform_reconstruction`, the longest recovery.
+
+```powershell
+node bcdr/cli.js simulate infrastructure-failure --dry-run
+```
+
+**4.9 — Show the full summary table again (now with all 6 scenarios):**
+
+```powershell
+node bcdr/cli.js summary
+```
+
 ---
 
 ## Stage 5 — (OPTIONAL) Show it running live on the cloud
@@ -215,7 +245,7 @@ cd C:\Users\waghp\Desktop\e-commerce-platform\bcp-dr\terraform\environments\dev;
 
 ## Quick reference — shortest local demo (no cloud)
 
-1.2 -> 1.3 -> open http://localhost:8088 -> 2.1 -> 2.2 -> 3.2 -> 3.3 -> 3.4 -> 3.6 -> 4.0 -> 4.1 -> 4.2 -> 4.3 -> 4.4 -> 4.5 -> 6.1
+1.2 -> 1.3 -> open http://localhost:8088 -> 2.1 -> 2.2 -> 3.2 -> 3.3 -> 3.4 -> 3.6 -> 4.0 -> 4.1 -> 4.2 -> 4.3 -> 4.6 -> 4.7 -> 4.8 -> 4.4 -> 4.9 -> 6.1
 
 ## Notes
 

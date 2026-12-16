@@ -1,0 +1,4 @@
+incident_id,scenario,failure_class,resource,state,detection_s,infra_ready_s,service_ready_s,rto_s,downtime_s,rpo_s,data_loss_count,data_loss_class,generated_at
+INC-008,pod-failure,POD_FAILURE,order-service,RECOVERED,0.001,0.324,,0.326,,,0,not_measured,2026-12-16T13:10:33.356Z
+INC-009,node-failure,NODE_FAILURE,order-service,RECOVERED,0.001,0.324,,0.326,,,0,not_measured,2026-12-16T13:10:43.906Z
+INC-010,bad-deployment,BAD_DEPLOYMENT,order-service,RECOVERED,0.001,0.326,,0.328,,,0,not_measured,2026-12-16T13:10:44.653Z

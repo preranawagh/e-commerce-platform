@@ -13,11 +13,18 @@ This folder contains the protected application (five Node/Express services and a
 | 3. Containers (Dockerfiles, Compose stack, image scanning) | ✅ Complete — see [Run with Docker](#run-with-docker) |
 | 4. Kubernetes (local kind cluster, Gateway API, network policies, self-healing baseline) | ✅ Complete — see [Run on Kubernetes](#run-on-kubernetes-kind) |
 | 5. GCP via Terraform (GKE + Cloud SQL HA/PITR + Artifact Registry + Secret Manager + IAM) | ✅ Complete — see [Run on GKE](#run-on-gke) |
-| 6–10. BCDR controller, validation, metrics, scenarios, evaluation | ⬜ Planned |
+| 6. BCDR controller (detector → classifier → policy → executor state machine) | ✅ Complete — see [BCDR Controller](#bcdr-controller) |
+| 7. Application-aware validator (5 levels: infrastructure → service → API → database → business) | ✅ Complete |
+| 8. Metrics & reporting (availability prober, write-ack generator, JSON/Markdown/CSV reports) | ✅ Complete |
+| 9. All 6 failure scenarios (pod, node, bad-deployment, DB failover, data corruption/PITR, infrastructure loss) | ✅ Complete (mock/dry-run; 67/67 tests passing) |
+| 10. Real-cluster experiments & evaluation | ⬜ In progress |
 
 | Document | Purpose |
 |---|---|
 | [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md) | Master plan: phases, tasks, definitions of done, decision log |
+| [DEMO.md](DEMO.md) | Step-by-step live demo script, local and cloud |
+| [bcdr/README.md](bcdr/README.md) | BCDR controller: CLI usage, scenarios, architecture |
+| [docs/experiments/metric-definitions.md](docs/experiments/metric-definitions.md) | Frozen RTO/RPO/downtime/data-loss definitions used by every report |
 | [docs/decisions/0001-scope.md](docs/decisions/0001-scope.md) | Frozen project scope, mandatory scenarios, target platform |
 | [docs/decisions/0002-repository-root.md](docs/decisions/0002-repository-root.md) | Why the git root is the parent folder |
 | [docs/literature-review/existing-solutions.md](docs/literature-review/existing-solutions.md) | Comparison of existing recovery solutions and the identified gap |
@@ -35,8 +42,11 @@ bcp-dr/
 │   └── patroni/       completed PostgreSQL HA experiment (Docker Compose lab + drills)
 ├── docker/            Compose stack for the whole app
 ├── kubernetes/        Kustomize manifests (per-service folders, base, gateway, network policies, overlays)
-├── scripts/           e2e business flow and the Kubernetes recovery baseline
-├── docs/              decisions, literature review and recorded evidence
+├── terraform/         GCP IaC: GKE, Cloud SQL, networking, IAM, secrets (modules + dev environment)
+├── bcdr/              BCDR controller: detector, classifier, policy, executor, validator, scenarios, tests
+├── scripts/           e2e business flow, Kubernetes recovery baseline, GKE deploy automation
+├── docs/              decisions, literature review, metric definitions and recorded evidence
+├── DEMO.md            step-by-step live demo script
 └── PROJECT_ROADMAP.md
 ```
 
@@ -421,6 +431,40 @@ terraform -chdir=terraform/environments/dev apply
 
 **Known limitation:** Cloud SQL TLS uses `DB_SSL_REJECT_UNAUTHORIZED=false` because the instance certificate names the connection string, not the private IP. The connection is still encrypted; the Cloud SQL Auth Proxy is the upgrade path for certificate validation.
 
+## BCDR Controller
+
+The BCDR controller (`bcdr/`) is an application-aware recovery coordinator. It does not replace Kubernetes self-healing, Cloud SQL HA/PITR or Terraform — it detects a failure, classifies it with deterministic rules (no AI/ML), looks up the matching recovery runbook, executes it, then validates recovery through 5 levels ending in a real business transaction, recording RTO/RPO/downtime/data-loss evidence.
+
+```text
+Failure → Detection → Classification → Policy Lookup → Runbook Execution → Validation → Incident Report
+```
+
+State machine: `DETECTED → CLASSIFIED → RECOVERING → VALIDATING → RECOVERED`
+
+**6 failure scenarios**, each mapped to a recovery mechanism:
+
+| # | Scenario | Failure class | Recovery mechanism |
+|---|---|---|---|
+| 1 | Pod failure | `POD_FAILURE` | Kubernetes self-healing |
+| 2 | Node failure | `NODE_FAILURE` | Kubernetes rescheduling |
+| 3 | Bad deployment | `BAD_DEPLOYMENT` | Kubernetes rollback |
+| 4 | DB availability failure | `DB_AVAILABILITY_FAILURE` | Cloud SQL HA failover |
+| 5 | Data corruption | `DATA_CORRUPTION` | Cloud SQL PITR restore |
+| 6 | Infrastructure loss | `INFRASTRUCTURE_FAILURE` | Terraform reconstruction |
+
+Every scenario supports a `--dry-run` mode (in-memory mocks for Kubernetes, Cloud SQL and Terraform) so the entire pipeline can be exercised without a live cluster or cloud spend, and a real mode that drives the actual `kubectl`, `gcloud` and `terraform` CLIs.
+
+```bash
+cd bcdr
+node cli.js list                              # show all 6 scenarios
+node cli.js simulate pod-failure --dry-run    # run one, mock mode
+node cli.js report INC-001                   # show a recorded incident
+node cli.js summary                           # all incidents, side by side
+npm test                                      # 67 tests across 11 suites
+```
+
+Full command reference and architecture: [bcdr/README.md](bcdr/README.md). Live demo walkthrough: [DEMO.md](DEMO.md). Metric definitions (RTO, RPO, downtime, data-loss classification): [docs/experiments/metric-definitions.md](docs/experiments/metric-definitions.md).
+
 ## Not built yet
 
-CI/CD and the BCDR controller are later phases. See [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md). Redis, Kafka, API gateways and multi-region DR are out of scope ([decision 0001](docs/decisions/0001-scope.md)).
+CI/CD pipelines and real-cluster (non-mock) experiment runs are the remaining work — see [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md) Phase 10. Redis, Kafka, API gateways and multi-region DR are out of scope ([decision 0001](docs/decisions/0001-scope.md)).
